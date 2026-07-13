@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">考勤辅助</string>
+    <string name="accessibility_service_label">考勤辅助无障碍服务</string>
+    <string name="accessibility_service_description">用于在用户授权时识别目标应用页面状态、记录流程辅助日志并打开提醒，不会伪造到岗或绕过企业规则。</string>
+</resources>
