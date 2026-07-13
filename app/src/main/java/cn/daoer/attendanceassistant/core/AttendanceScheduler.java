@@ -10,6 +10,7 @@ import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 import cn.daoer.attendanceassistant.receiver.AttendanceAlarmReceiver;
 
@@ -27,15 +28,22 @@ public class AttendanceScheduler {
         this.ledger = new OccurrenceLedger(context);
     }
 
-    public void saveAndReschedule(DailySchedule schedule) {
+    public ScheduleRegistrationResult saveAndReschedule(DailySchedule schedule) {
         DailySchedule previous = store.load();
+        // Persist the new revision first. Any old broadcast already queued by
+        // the system will then fail envelope validation even before cancellation.
+        store.save(schedule);
         AlarmManager manager = alarmManager();
         if (manager != null) {
             cancelLegacy(manager);
             cancelEntries(manager, previous);
         }
-        store.save(schedule);
-        scheduleAll(schedule);
+        return scheduleAll(schedule);
+    }
+
+    public ScheduleRegistrationResult saveRestDaysAndReschedule(Set<Integer> restDateKeys) {
+        store.saveRestDays(restDateKeys);
+        return scheduleAll(store.load());
     }
 
     public void rescheduleAll() {
@@ -44,6 +52,7 @@ public class AttendanceScheduler {
 
     public void scheduleNext(int minuteOfDay) {
         DailySchedule schedule = store.load();
+        RestDaySnapshot restDays = store.loadRestDays();
         DailyTime time = schedule.find(minuteOfDay);
         AlarmManager manager = alarmManager();
         if (manager == null) {
@@ -51,11 +60,15 @@ public class AttendanceScheduler {
             return;
         }
         cancelEntry(manager, minuteOfDay);
+        if (!restDays.isValid()) {
+            logs.append("休息日配置损坏，已停止注册自动打卡，请在定时页面重置休息日");
+            return;
+        }
         if (schedule.isEnabled() && time != null && time.isEnabled()) {
             long now = System.currentTimeMillis();
             long seed = store.getOrCreateJitterSeed();
             JitteredOccurrence occurrence = findOccurrence(
-                    planUpcoming(schedule, now, seed), minuteOfDay);
+                    planUpcoming(schedule, now, seed, restDays.getDateKeys()), minuteOfDay);
             if (occurrence == null) {
                 logs.append("时间" + time.format() + "无法计算下一次计划，未注册");
                 return;
@@ -66,7 +79,8 @@ public class AttendanceScheduler {
                     time,
                     occurrence,
                     seed,
-                    store.getRevision()
+                    store.getRevision(),
+                    restDays.getDateKeys()
             );
         }
     }
@@ -74,12 +88,17 @@ public class AttendanceScheduler {
     /** Returns the same concrete occurrence that AlarmManager will receive. */
     public JitteredOccurrence getNextOccurrence() {
         DailySchedule schedule = store.load();
+        RestDaySnapshot restDays = store.loadRestDays();
         if (!schedule.isEnabled() || schedule.activeCount() == 0) {
+            return null;
+        }
+        if (!restDays.isValid()) {
             return null;
         }
         long now = System.currentTimeMillis();
         long seed = store.getOrCreateJitterSeed();
-        List<JitteredOccurrence> planned = planUpcoming(schedule, now, seed);
+        List<JitteredOccurrence> planned = planUpcoming(
+                schedule, now, seed, restDays.getDateKeys());
         return planned.isEmpty() ? null : planned.get(0);
     }
 
@@ -90,13 +109,17 @@ public class AttendanceScheduler {
                 || manager.canScheduleExactAlarms());
     }
 
-    private void scheduleAll(DailySchedule schedule) {
+    private ScheduleRegistrationResult scheduleAll(DailySchedule schedule) {
         AlarmManager manager = alarmManager();
         if (manager == null) {
             logs.append("调度失败：系统 AlarmManager 不可用");
-            return;
+            return new ScheduleRegistrationResult(
+                    ScheduleRegistrationResult.State.SYSTEM_UNAVAILABLE,
+                    schedule.isEnabled() ? schedule.activeCount() : 0,
+                    0);
         }
         cancelLegacy(manager);
+        RestDaySnapshot restDays = store.loadRestDays();
         long now = System.currentTimeMillis();
         long seed = schedule.isEnabled() && schedule.activeCount() > 0
                 ? store.getOrCreateJitterSeed()
@@ -105,44 +128,81 @@ public class AttendanceScheduler {
         for (DailyTime time : schedule.getTimes()) {
             cancelEntry(manager, time.getMinuteOfDay());
         }
-        if (schedule.isEnabled() && schedule.activeCount() > 0) {
-            for (JitteredOccurrence occurrence : planUpcoming(schedule, now, seed)) {
+        boolean exactAllowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.S
+                || manager.canScheduleExactAlarms();
+        int registeredCount = 0;
+        if (restDays.isValid() && schedule.isEnabled()
+                && schedule.activeCount() > 0 && exactAllowed) {
+            for (JitteredOccurrence occurrence : planUpcoming(
+                    schedule, now, seed, restDays.getDateKeys())) {
                 DailyTime time = schedule.find(occurrence.getBaseMinuteOfDay());
                 if (time != null && time.isEnabled()) {
-                    scheduleEntry(manager, schedule, time, occurrence, seed, revision);
+                    if (scheduleEntry(
+                            manager,
+                            schedule,
+                            time,
+                            occurrence,
+                            seed,
+                            revision,
+                            restDays.getDateKeys())) {
+                        registeredCount++;
+                    }
                 }
             }
         }
-        if (!schedule.isEnabled()) {
+        if (!restDays.isValid()) {
+            logs.append("休息日配置损坏，为避免误打卡已停止全部自动定时");
+            return new ScheduleRegistrationResult(
+                    ScheduleRegistrationResult.State.REST_DATA_INVALID,
+                    schedule.isEnabled() ? schedule.activeCount() : 0,
+                    0);
+        } else if (!schedule.isEnabled()) {
             logs.append("已关闭全部每日定时打卡，保留时间列表");
+            return new ScheduleRegistrationResult(
+                    ScheduleRegistrationResult.State.INACTIVE, 0, 0);
         } else if (schedule.activeCount() == 0) {
             logs.append("定时总开关已开启，但没有启用的时间项");
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-                && !manager.canScheduleExactAlarms()) {
+            return new ScheduleRegistrationResult(
+                    ScheduleRegistrationResult.State.INACTIVE, 0, 0);
+        } else if (!exactAllowed) {
             logs.append("未获得精确定时权限，Android 12+不注册后台自动打卡；请在权限页面开启后重试");
+            return new ScheduleRegistrationResult(
+                    ScheduleRegistrationResult.State.PERMISSION_REQUIRED,
+                    schedule.activeCount(),
+                    0);
         } else {
-            logs.append("已恢复全部每日定时打卡，共" + schedule.activeCount() + "个时间"
+            ScheduleRegistrationResult.State state = registeredCount == schedule.activeCount()
+                    ? ScheduleRegistrationResult.State.COMPLETE
+                    : ScheduleRegistrationResult.State.PARTIAL_FAILURE;
+            logs.append((state == ScheduleRegistrationResult.State.COMPLETE
+                    ? "已恢复全部每日定时打卡，共"
+                    : "定时闹钟仅部分注册，成功")
+                    + registeredCount + "/" + schedule.activeCount() + "个时间"
                     + (schedule.isJitterEnabled()
-                    ? "，随机浮动±" + schedule.getJitterMinutes() + "分钟" : ""));
+                    ? "，随机浮动±" + schedule.getJitterMinutes() + "分钟" : "")
+                    + "，已跳过" + restDays.getDateKeys().size() + "个休息日期");
+            return new ScheduleRegistrationResult(
+                    state, schedule.activeCount(), registeredCount);
         }
     }
 
-    private void scheduleEntry(
+    private boolean scheduleEntry(
             AlarmManager manager,
             DailySchedule schedule,
             DailyTime time,
             JitteredOccurrence occurrence,
             long seed,
-            long revision
+            long revision,
+            Set<Integer> restDateKeys
     ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
                 && !manager.canScheduleExactAlarms()) {
             logs.append("时间" + time.format() + "未注册：缺少精确定时权限");
-            return;
+            return false;
         }
         long triggerAt = occurrence.getTriggerAtMillis();
         long fingerprint = ScheduleFingerprintPolicy.fingerprint(
-                schedule, seed, revision);
+                schedule, seed, revision, restDateKeys);
         PendingIntent pendingIntent = pendingIntent(
                 time.getMinuteOfDay(), occurrence, fingerprint);
         try {
@@ -153,7 +213,7 @@ public class AttendanceScheduler {
             }
         } catch (SecurityException securityException) {
             logs.append("时间" + time.format() + "精确定时被系统拒绝，本次未注册；请检查系统权限");
-            return;
+            return false;
         }
         String jitterText = schedule.isJitterEnabled()
                 ? "，本次浮动" + formatOffset(occurrence.getOffsetMinutes()) + "分钟"
@@ -165,12 +225,14 @@ public class AttendanceScheduler {
                 + safetyText
                 + "，实际执行=" + formatDate(triggerAt)
                 + "，requestCode=" + AlarmIdentityPolicy.requestCode(time.getMinuteOfDay()));
+        return true;
     }
 
     private List<JitteredOccurrence> planUpcoming(
             DailySchedule schedule,
             long nowMillis,
-            long seed
+            long seed,
+            Set<Integer> restDateKeys
     ) {
         return SchedulePlanPolicy.upcoming(
                 schedule,
@@ -182,7 +244,8 @@ public class AttendanceScheduler {
                     public boolean isConsumed(int baseMinuteOfDay, int nominalDateKey) {
                         return ledger.isConsumed(baseMinuteOfDay, nominalDateKey);
                     }
-                }
+                },
+                restDateKeys
         );
     }
 

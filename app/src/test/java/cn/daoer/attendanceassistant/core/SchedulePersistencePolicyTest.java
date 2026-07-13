@@ -30,7 +30,7 @@ public class SchedulePersistencePolicyTest {
 
     @Test
     public void schemaMarkerMakesEmptyV2AuthoritativeOverLegacy() {
-        assertFalse(SchedulePersistencePolicy.shouldMigrateLegacy(true));
+        assertFalse(SchedulePersistencePolicy.shouldMigrateLegacy(true, false));
         DailySchedule schedule = SchedulePersistencePolicy.restore(
                 false, "", false, null);
         assertTrue(schedule.getTimes().isEmpty());
@@ -38,7 +38,12 @@ public class SchedulePersistencePolicyTest {
 
     @Test
     public void missingSchemaUsesLegacyMigration() {
-        assertTrue(SchedulePersistencePolicy.shouldMigrateLegacy(false));
+        assertTrue(SchedulePersistencePolicy.shouldMigrateLegacy(false, false));
+    }
+
+    @Test
+    public void missingModernPrefsAfterPriorMigrationFailsClosed() {
+        assertFalse(SchedulePersistencePolicy.shouldMigrateLegacy(false, true));
     }
 
     @Test

@@ -14,6 +14,7 @@ import cn.daoer.attendanceassistant.core.AutomationRunMode;
 import cn.daoer.attendanceassistant.core.DailySchedule;
 import cn.daoer.attendanceassistant.core.DailyTime;
 import cn.daoer.attendanceassistant.core.OccurrenceLedger;
+import cn.daoer.attendanceassistant.core.RestDaySnapshot;
 import cn.daoer.attendanceassistant.core.ScheduleStore;
 import cn.daoer.attendanceassistant.service.AttendanceForegroundService;
 
@@ -60,6 +61,18 @@ public class AttendanceAlarmReceiver extends BroadcastReceiver {
         }
 
         AttendanceScheduler scheduler = new AttendanceScheduler(context);
+        RestDaySnapshot restDays = store.loadRestDays();
+        if (!restDays.isValid()) {
+            logs.append("休息日配置损坏，为避免误打卡已拒绝本次定时广播");
+            scheduler.scheduleNext(minuteOfDay);
+            return;
+        }
+        if (restDays.isRestDay(nominalDateKey)) {
+            logs.append("归属日" + nominalDateKey
+                    + "已设为休息日，本次不自动打卡，并重排到下一正常日期");
+            scheduler.scheduleNext(minuteOfDay);
+            return;
+        }
         long seed = store.getOrCreateJitterSeed();
         long receivedAt = System.currentTimeMillis();
         if (!AlarmEnvelopePolicy.isValid(
@@ -73,7 +86,8 @@ public class AttendanceAlarmReceiver extends BroadcastReceiver {
                 seed,
                 store.getRevision(),
                 receivedAt,
-                null
+                null,
+                restDays.getDateKeys()
         )) {
             logs.append("忽略过期或不匹配的定时广播：基准=" + time.format()
                     + "，归属日=" + nominalDateKey + "，浮动=" + jitterOffset

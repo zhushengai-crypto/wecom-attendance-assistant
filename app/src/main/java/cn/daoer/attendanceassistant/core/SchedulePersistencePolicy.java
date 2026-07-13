@@ -1,12 +1,15 @@
 package cn.daoer.attendanceassistant.core;
 
-/** Pure decoding and fail-safe defaults for the v3 schedule snapshot. */
+/** Pure decoding and fail-safe defaults for the multi-time schedule snapshot. */
 public final class SchedulePersistencePolicy {
     private SchedulePersistencePolicy() {
     }
 
-    public static boolean shouldMigrateLegacy(boolean schemaMarkerPresent) {
-        return !schemaMarkerPresent;
+    public static boolean shouldMigrateLegacy(
+            boolean schemaMarkerPresent,
+            boolean modernSnapshotPreviouslySeen
+    ) {
+        return !schemaMarkerPresent && !modernSnapshotPreviouslySeen;
     }
 
     public static DailySchedule restore(

@@ -4,7 +4,7 @@
 
 The app stores the following data locally on the Android device:
 
-- configured base times, enable states and jitter range
+- configured base times, enable states, jitter range and dates marked as rest days
 - a randomly generated local seed used to keep each day's jitter result stable
 - recently delivered schedule tokens used to prevent duplicate execution after a clock rollback
 - automation stage and audit logs

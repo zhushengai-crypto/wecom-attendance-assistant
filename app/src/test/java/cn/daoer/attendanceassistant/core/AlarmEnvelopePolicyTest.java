@@ -4,6 +4,8 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.Set;
 import java.util.TimeZone;
 
 import org.junit.Test;
@@ -99,6 +101,34 @@ public class AlarmEnvelopePolicyTest {
                 REVISION,
                 occurrence.getTriggerAtMillis(),
                 SHANGHAI));
+    }
+
+    @Test
+    public void nominalRestDateRejectsCrossMidnightEnvelope() {
+        int base = 5;
+        int nominalDate = 2026195;
+        long crossSeed = seedForOffset(nominalDate, base, 10, -10);
+        DailySchedule schedule = new DailySchedule(
+                true, Arrays.asList(DailyTime.of(0, 5, true)), true, 10);
+        JitteredOccurrence occurrence = JitteredOccurrencePolicy.occurrenceForNominalDate(
+                base, nominalDate, SHANGHAI, true, 10, crossSeed);
+        Set<Integer> restDays = Collections.singleton(nominalDate);
+        long fingerprint = ScheduleFingerprintPolicy.fingerprint(
+                schedule, crossSeed, REVISION, restDays);
+
+        assertFalse(AlarmEnvelopePolicy.isValid(
+                schedule,
+                base,
+                nominalDate,
+                -10,
+                0,
+                occurrence.getTriggerAtMillis(),
+                fingerprint,
+                crossSeed,
+                REVISION,
+                occurrence.getTriggerAtMillis(),
+                SHANGHAI,
+                restDays));
     }
 
     @Test
