@@ -1,5 +1,7 @@
 package cn.daoer.attendanceassistant.core;
 
+import java.util.Collections;
+import java.util.Set;
 import java.util.TimeZone;
 
 /** Pure validation for a scheduled broadcast before it can start automation. */
@@ -23,7 +25,40 @@ public final class AlarmEnvelopePolicy {
             long receivedAtMillis,
             TimeZone timeZone
     ) {
+        return isValid(
+                schedule,
+                baseMinuteOfDay,
+                nominalDateKey,
+                offsetMinutes,
+                safetyDelayMinutes,
+                triggerAtMillis,
+                fingerprint,
+                jitterSeed,
+                revision,
+                receivedAtMillis,
+                timeZone,
+                Collections.emptySet()
+        );
+    }
+
+    public static boolean isValid(
+            DailySchedule schedule,
+            int baseMinuteOfDay,
+            int nominalDateKey,
+            int offsetMinutes,
+            int safetyDelayMinutes,
+            long triggerAtMillis,
+            long fingerprint,
+            long jitterSeed,
+            long revision,
+            long receivedAtMillis,
+            TimeZone timeZone,
+            Set<Integer> restDateKeys
+    ) {
         if (schedule == null || !schedule.isEnabled()) {
+            return false;
+        }
+        if (restDateKeys == null || restDateKeys.contains(nominalDateKey)) {
             return false;
         }
         DailyTime time = schedule.find(baseMinuteOfDay);
@@ -31,7 +66,7 @@ public final class AlarmEnvelopePolicy {
             return false;
         }
         if (fingerprint != ScheduleFingerprintPolicy.fingerprint(
-                schedule, jitterSeed, revision)) {
+                schedule, jitterSeed, revision, restDateKeys)) {
             return false;
         }
         int maximumSafetyDelay = Math.max(0, schedule.activeCount() - 1)

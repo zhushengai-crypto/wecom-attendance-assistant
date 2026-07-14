@@ -9,12 +9,16 @@ import android.os.Bundle;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import java.time.YearMonth;
+
 import cn.daoer.attendanceassistant.core.AppConfig;
 import cn.daoer.attendanceassistant.core.AuditLogStore;
 import cn.daoer.attendanceassistant.core.AttendanceScheduler;
 import cn.daoer.attendanceassistant.core.DeviceStatus;
 import cn.daoer.attendanceassistant.core.DailySchedule;
 import cn.daoer.attendanceassistant.core.DailyTime;
+import cn.daoer.attendanceassistant.core.RestDayCalendarModel;
+import cn.daoer.attendanceassistant.core.RestDaySnapshot;
 import cn.daoer.attendanceassistant.core.ScheduleStore;
 import cn.daoer.attendanceassistant.ui.UiKit;
 
@@ -104,9 +108,11 @@ public class MainActivity extends Activity {
         statusView.setText(status);
         statusView.setTextColor(active ? UiKit.GREEN : UiKit.TEXT_SECONDARY);
 
-        DailySchedule schedule = new ScheduleStore(this).load();
+        ScheduleStore store = new ScheduleStore(this);
+        DailySchedule schedule = store.load();
+        RestDaySnapshot restDays = store.loadRestDays();
         boolean exactAlarm = new AttendanceScheduler(this).canScheduleExactAlarms();
-        scheduleSummary.setText(schedule.getTimes().isEmpty()
+        String scheduleText = schedule.getTimes().isEmpty()
                 ? "定时：未配置"
                 : !schedule.isEnabled()
                 ? "定时：总开关已暂停，保留" + schedule.getTimes().size() + "个时间"
@@ -117,7 +123,23 @@ public class MainActivity extends Activity {
                 : "定时：已启用" + schedule.activeCount() + "个时间 · " + summarizeTimes(schedule)
                 + (schedule.isJitterEnabled()
                 ? "\n时间浮动：每天每个时段独立±" + schedule.getJitterMinutes() + "分钟"
-                : "\n时间浮动：关闭"));
+                : "\n时间浮动：关闭");
+        if (!restDays.isValid()) {
+            scheduleText = "定时：休息日数据异常，为避免误打卡已安全暂停";
+            scheduleSummary.setTextColor(UiKit.RED);
+        } else {
+            int currentMonthRestDays = 0;
+            YearMonth currentMonth = YearMonth.now();
+            for (Integer dateKey : restDays.getDateKeys()) {
+                if (currentMonth.equals(YearMonth.from(
+                        RestDayCalendarModel.dateFromKey(dateKey)))) {
+                    currentMonthRestDays++;
+                }
+            }
+            scheduleText += "\n本月休息日：" + currentMonthRestDays + "天";
+            scheduleSummary.setTextColor(UiKit.TEXT_PRIMARY);
+        }
+        scheduleSummary.setText(scheduleText);
 
         boolean accessibility = DeviceStatus.isAccessibilityServiceEnabled(this);
         boolean weCom = DeviceStatus.isWeComInstalled(this);

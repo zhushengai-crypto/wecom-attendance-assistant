@@ -43,7 +43,7 @@ try {
     & "$PSScriptRoot\verify-schedule-chain.ps1"
     Write-Host ""
     Write-Host "APK:"
-    Write-Host (Resolve-Path ".\app\build\outputs\apk\debug\attendance-assistant-0.6.0-debug.apk")
+    Write-Host (Resolve-Path ".\app\build\outputs\apk\debug\attendance-assistant-0.7.0-debug.apk")
 } finally {
     Pop-Location
 }

@@ -38,6 +38,7 @@ android-attendance-assistant/
 - 添加、编辑、删除任意数量的每日打卡时间
 - 开启或关闭总规则及单个时间
 - 开启随机时间浮动并设置前后 1～30 分钟范围
+- 使用月历把今天或未来日期切换为红色休息日，并立即重排全部时间
 - 显示下一次实际执行时间、基准时间、浮动偏移和精确定时权限状态
 - 打开无障碍设置
 - 启动前台值守服务
@@ -56,6 +57,9 @@ android-attendance-assistant/
 - `core/DeterministicJitterPolicy.java`
 - `core/JitteredOccurrencePolicy.java`
 - `core/AlarmEnvelopePolicy.java`
+- `core/RestDayCodec.java`
+- `core/RestDayPersistencePolicy.java`
+- `core/SchedulePlanPolicy.java`
 - `core/OccurrenceLedger.java`
 - `core/AttendanceScheduler.java`
 - `receiver/AttendanceAlarmReceiver.java`
@@ -67,6 +71,9 @@ android-attendance-assistant/
 - 为每个分钟时间分配稳定且无冲突的 `PendingIntent`
 - 使用本地持久种子，按“基准日期＋基准分钟”生成稳定的每日随机偏移
 - 保留基准日期处理跨午夜，并用配置指纹拒绝旧随机闹钟
+- 只持久化红色休息日期，默认所有未标红日期正常打卡
+- 在随机生成和碰撞处理前按 `nominalDateKey` 排除休息日
+- 接收广播时再次检查休息日，防止已经进入发送队列的旧闹钟漏打卡
 - 使用执行账本防止系统时间回拨后重复执行同一基准时段
 - 将随机窗口纳入相邻时间最小间隔校验
 - 使用 `AlarmManager` 分别设置每个启用时间
@@ -150,7 +157,7 @@ Windows 推荐使用 `scripts\build-debug.ps1`。脚本从 `JAVA_HOME`、`ANDROI
 
 - 本地日志改为 Room
 - 增加日志导出
-- 增加工作日、节假日和临时暂停一天
+- 可选增加“按周末批量标休”和法定节假日模板（当前不自动假设周末休息）
 - 增加更多企业微信页面版本的可插拔适配
 - 增加设备本地异常通知
 
@@ -164,3 +171,6 @@ Windows 推荐使用 `scripts\build-debug.ps1`。脚本从 `JAVA_HOME`、`ANDROI
 - 开机恢复提醒测试
 - 时间浮动同日稳定、跨午夜、DST 与时钟回拨去重测试
 - 修改浮动范围后旧闹钟广播拒绝测试
+- 休息日多时段整日跳过、红绿恢复、连续长假和跨月测试
+- 浮动跨午夜仍按基准归属日期判断休息测试
+- 已登记旧广播在 Receiver 二次检查后拒绝启动服务测试
